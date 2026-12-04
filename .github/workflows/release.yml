@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dev
+      - integration
     tags:
       - 'v*'
   workflow_dispatch:
@@ -22,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
@@ -32,6 +35,102 @@ jobs:
           dotnet-version: |
             8.0.x
             9.0.x
+
+      - name: Resolve Version and Stamp Build
+        id: version
+        shell: pwsh
+        run: |
+          function Normalize-ThreePart([string]$v) {
+            $clean = $v -replace '-.*$', ''
+            $p = $clean.Split('.')
+            $maj = if ($p.Count -ge 1 -and $p[0]) { [int]$p[0] } else { 0 }
+            $min = if ($p.Count -ge 2 -and $p[1]) { [int]$p[1] } else { 0 }
+            $pat = if ($p.Count -ge 3 -and $p[2]) { [int]$p[2] } else { 0 }
+            return "$maj.$min.$pat"
+          }
+
+          [xml]$wix = Get-Content "Installer\Installer.wixproj"
+          $rawWixVer = $wix.Project.PropertyGroup.ProductVersion | Where-Object { $_ } | Select-Object -First 1
+          if (-not $rawWixVer) { $rawWixVer = "2.3.0" }
+          $wixVer = [version](Normalize-ThreePart $rawWixVer)
+
+          $stableTags = @(git tag -l "v*") | Where-Object { $_ -match '^v\d+\.\d+(?:\.\d+)?$' }
+          $latestTagVer = [version]"0.0.0"
+          foreach ($t in $stableTags) {
+            $v = [version](Normalize-ThreePart ($t.TrimStart("v")))
+            if ($v -gt $latestTagVer) { $latestTagVer = $v }
+          }
+
+          if ($latestTagVer -gt [version]"0.0.0") {
+            $nextAutoVer = [version]"$($latestTagVer.Major).$($latestTagVer.Minor).$($latestTagVer.Build + 1)"
+          }
+          else {
+            $nextAutoVer = $wixVer
+          }
+
+          if ($wixVer -gt $nextAutoVer) {
+            $nextAutoVer = $wixVer
+          }
+
+          $ref = $env:GITHUB_REF
+          $refName = $env:GITHUB_REF_NAME
+
+          if ($ref.StartsWith("refs/tags/")) {
+            $tagName = $refName
+            $ver = $tagName.TrimStart("v")
+            $numericVer = Normalize-ThreePart $ver
+            $isPrerelease = if ($ver.Contains("-")) { "true" } else { "false" }
+          }
+          elseif ($ref -eq "refs/heads/integration") {
+            $headTag = @(git tag --points-at $env:GITHUB_SHA "v*") | Where-Object { $_ -match '^v\d+\.\d+(?:\.\d+)?$' } | Select-Object -First 1
+            if ($headTag) {
+              $tagName = $headTag
+              $numericVer = Normalize-ThreePart ($headTag.TrimStart("v"))
+              $ver = $numericVer
+            }
+            else {
+              $numericVer = "$($nextAutoVer.Major).$($nextAutoVer.Minor).$($nextAutoVer.Build)"
+              $ver = $numericVer
+              $tagName = "v$ver"
+            }
+            $isPrerelease = "false"
+          }
+          elseif ($ref -eq "refs/heads/dev") {
+            $numericVer = "$($nextAutoVer.Major).$($nextAutoVer.Minor).$($nextAutoVer.Build)"
+            $ver = "dev-beta"
+            $tagName = "dev-beta"
+            $isPrerelease = "true"
+          }
+          else {
+            $numericVer = "$($nextAutoVer.Major).$($nextAutoVer.Minor).$($nextAutoVer.Build)"
+            $ver = $numericVer
+            $tagName = ""
+            $isPrerelease = "false"
+          }
+
+          # Stamp numeric Major.Minor.Patch into AssemblyInfo, Wixproj, and Product.wxs for this CI build
+          $assemblyInfoPath = "Application\FileConverter\Properties\AssemblyInfo.cs"
+          $assemblyInfo = Get-Content -Raw $assemblyInfoPath -Encoding UTF8
+          $assemblyInfo = [regex]::Replace($assemblyInfo, '(\[assembly:\s*AssemblyVersion\(")[^"]+("\)\])', "`${1}$numericVer.0`$2")
+          $assemblyInfo = [regex]::Replace($assemblyInfo, '(\[assembly:\s*AssemblyFileVersion\(")[^"]+("\)\])', "`${1}$numericVer.0`$2")
+          [System.IO.File]::WriteAllText((Resolve-Path $assemblyInfoPath), $assemblyInfo, [System.Text.UTF8Encoding]::new($false))
+
+          $wixprojPath = "Installer\Installer.wixproj"
+          $wixproj = Get-Content -Raw $wixprojPath -Encoding UTF8
+          $wixproj = [regex]::Replace($wixproj, '(<ProductVersion>)[^<]+(</ProductVersion>)', "`${1}$numericVer`$2")
+          [System.IO.File]::WriteAllText((Resolve-Path $wixprojPath), $wixproj, [System.Text.UTF8Encoding]::new($false))
+
+          $productWxsPath = "Installer\Product.wxs"
+          $productWxs = Get-Content -Raw $productWxsPath -Encoding UTF8
+          $productWxs = [regex]::Replace($productWxs, '(<Package\b[^>]*?\sVersion=")[^"]+(")', "`${1}$numericVer`$2")
+          [System.IO.File]::WriteAllText((Resolve-Path $productWxsPath), $productWxs, [System.Text.UTF8Encoding]::new($false))
+
+          Write-Host "Resolved version: tag=$tagName, ver=$ver, numeric=$numericVer, prerelease=$isPrerelease"
+
+          "tag_name=$tagName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "ver=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "numeric_ver=$numericVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Build FileConverterExtension (Release x64)
         run: |
@@ -52,54 +151,60 @@ jobs:
       - name: Prepare Release Assets
         id: release_meta
         shell: pwsh
+        env:
+          STEP_VER: ${{ steps.version.outputs.ver }}
+          STEP_NUMERIC_VER: ${{ steps.version.outputs.numeric_ver }}
+          STEP_TAG_NAME: ${{ steps.version.outputs.tag_name }}
+          STEP_IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
           $ref = $env:GITHUB_REF
-          $refName = $env:GITHUB_REF_NAME
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $ver = $env:STEP_VER
+          $numericVer = $env:STEP_NUMERIC_VER
+          $tagName = $env:STEP_TAG_NAME
+          $isPrerelease = $env:STEP_IS_PRERELEASE
 
-          if ($ref.StartsWith("refs/tags/")) {
-            $ver = $refName.TrimStart("v")
-            $isPrerelease = if ($ver.Contains("-")) { "true" } else { "false" }
-            $artifactName = if ($isPrerelease -eq "true") { "FileConverter-$ver-x64-Beta" } else { "FileConverter-$ver-x64-Release" }
-            Copy-Item "Installer\bin\x64\Release\FileConverter-setup.msi" "dist\FileConverter-$ver-x64-setup.msi"
-            Copy-Item "version.xml" "dist\version.xml"
-          }
-          elseif ($ref -eq "refs/heads/dev") {
-            $isPrerelease = "true"
-            $artifactName = "FileConverter-dev-beta-$shortSha-x64"
+          if ($ref -eq "refs/heads/dev") {
             Copy-Item "Installer\bin\x64\Release\FileConverter-setup.msi" "dist\FileConverter-dev-beta-x64-setup.msi"
 
             $commitMsg = git log -1 --pretty=%s
             $notesPath = Join-Path $env:RUNNER_TEMP "draft_notes.md"
             @(
-              'Build beta automatica dal branch `dev` (bozza privata finche non viene pubblicata manualmente).'
+              'Build beta automatica dal branch `dev` (bozza privata visibile solo a te finche non viene pubblicata manualmente).'
               ''
               ("- **Commit:** ``{0}`` ({1})" -f $env:GITHUB_SHA, $commitMsg)
+              "- **MSI internal version:** $numericVer"
               "- **Workflow run:** #$($env:GITHUB_RUN_NUMBER)"
               '- **Installer:** `FileConverter-dev-beta-x64-setup.msi`'
               ''
-              '> Prima di cliccare **Publish release**, aggiorna il campo **Tag** (es. `v2.3.3-beta.1`) per non bloccare il tag `dev-beta` per le build successive.'
+              '> Per rendere pubblico questo aggiornamento, fai Pull Request (Squash and merge) da `dev` verso `integration`: verra creata automaticamente la release pubblica con versione auto-incrementata.'
             ) | Set-Content -Path $notesPath -Encoding UTF8
 
             "draft_title=Beta dev ($shortSha)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             "draft_notes_path=$notesPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
           else {
-            [xml]$wix = Get-Content "Installer\Installer.wixproj"
-            $ver = $wix.Project.PropertyGroup.ProductVersion | Where-Object { $_ } | Select-Object -First 1
-            if (-not $ver) { $ver = "2.3.0" }
-            $isPrerelease = "false"
-            $artifactName = "FileConverter-$ver-$shortSha-x64"
-            Copy-Item "Installer\bin\x64\Release\FileConverter-setup.msi" "dist\FileConverter-$ver-x64-setup.msi"
-            Copy-Item "version.xml" "dist\version.xml"
+            $msiName = "FileConverter-$ver-x64-setup.msi"
+            Copy-Item "Installer\bin\x64\Release\FileConverter-setup.msi" "dist\$msiName"
+
+            $parts = $numericVer.Split('.')
+            $downloadTag = if ($tagName) { $tagName } else { "v$ver" }
+            $versionXml = @"
+          <Version>
+              <Latest Major="$($parts[0])" Minor="$($parts[1])" Patch="$($parts[2])"/>
+              <URL>https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$downloadTag/$msiName</URL>
+          </Version>
+          "@
+            [System.IO.File]::WriteAllText((Join-Path (Resolve-Path "dist") "version.xml"), $versionXml, [System.Text.UTF8Encoding]::new($false))
+
+            $artifactName = if ($isPrerelease -eq "true") { "FileConverter-$ver-x64-Beta" } else { "FileConverter-$ver-x64-Release" }
+            "artifact_name=$artifactName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 
-          "artifact_name=$artifactName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
       - name: Upload Build Artifact
+        if: github.ref != 'refs/heads/dev'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.release_meta.outputs.artifact_name }}
@@ -118,11 +223,13 @@ jobs:
           files: dist/FileConverter-dev-beta-x64-setup.msi
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          target_commitish: ${{ startsWith(github.ref, 'refs/tags/') && '' || 'integration' }}
           files: |
             dist/FileConverter-*-x64-setup.msi
             dist/version.xml
-          prerelease: ${{ steps.release_meta.outputs.is_prerelease == 'true' }}
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
           generate_release_notes: true
