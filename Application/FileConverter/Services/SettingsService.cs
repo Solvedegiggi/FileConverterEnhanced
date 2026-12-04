@@ -131,8 +131,14 @@ namespace FileConverter.Services
 
                     settings = userSettings;
                 }
-                catch (Exception)
+                catch (Exception exception)
                 {
+                    if (!Environment.UserInteractive || FileConverter.Application.IsHeadless)
+                    {
+                        Debug.Log($"Failed to load user settings during non-interactive run: {exception.Message}");
+                        return null;
+                    }
+
                     MessageBoxResult messageBoxResult =
                         MessageBox.Show(Resources.ErrorCantLoadSettings,
                             Resources.Error,

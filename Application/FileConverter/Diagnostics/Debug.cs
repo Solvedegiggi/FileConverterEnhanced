@@ -79,9 +79,12 @@ namespace FileConverter.Diagnostics
 
         public static void LogError(string message)
         {
-            MessageBox.Show(message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-
             Debug.LogInternal(error: true, $"Error: {message}", ConsoleColor.Red);
+
+            if (Environment.UserInteractive && !FileConverter.Application.IsHeadless)
+            {
+                MessageBox.Show(message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         public static void LogError(int errorCode, string message)

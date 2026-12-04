@@ -45,12 +45,15 @@ namespace FileConverter
         private bool needToRunConversionThread;
         private bool cancelAutoExit;
         private bool isSessionEnding;
+        private bool shutdownRequested;
         private bool verbose;
         private bool showSettings;
         private bool showHelp;
         private bool showHub;
         private string launchToolId;
         private System.Collections.Generic.List<string> launchToolFiles;
+
+        public static bool IsHeadless { get; private set; }
 
         [DllImport("kernel32.dll")]
         static extern bool AttachConsole(uint dwProcessId);
@@ -81,7 +84,12 @@ namespace FileConverter
 
         public static void AskForShutdown()
         {
-            Application.Current.Dispatcher.BeginInvoke((Action)(() => Application.Current.Shutdown(Debug.FirstErrorCode)));
+            if (Application.Current is Application application)
+            {
+                application.shutdownRequested = true;
+            }
+
+            Application.Current?.Dispatcher?.BeginInvoke((Action)(() => Application.Current.Shutdown(Debug.FirstErrorCode)));
         }
 
         protected override void OnStartup(StartupEventArgs e)
@@ -95,6 +103,11 @@ namespace FileConverter
             this.RegisterServices();
 
             this.Initialize();
+
+            if (this.shutdownRequested)
+            {
+                return;
+            }
 
             // Navigate to the wanted view.
             INavigationService navigationService = Ioc.Default.GetRequiredService<INavigationService>();
@@ -289,6 +302,7 @@ namespace FileConverter
                     switch (parameterTitle)
                     {
                         case "post-install-init":
+                            Application.IsHeadless = true;
                             ISettingsService settingsService = Ioc.Default.GetRequiredService<ISettingsService>();
                             if (!settingsService.PostInstallationInitialization())
                             {
@@ -300,10 +314,12 @@ namespace FileConverter
 
                         case "register-shell-extension":
                             {
+                                Application.IsHeadless = true;
                                 if (index >= args.Length - 1)
                                 {
                                     Debug.LogError(errorCode: 0x0B, $"Invalid format.");
-                                    break;
+                                    Application.AskForShutdown();
+                                    return;
                                 }
 
                                 string shellExtensionPath = args[index + 1];
@@ -320,10 +336,12 @@ namespace FileConverter
 
                         case "unregister-shell-extension":
                             {
+                                Application.IsHeadless = true;
                                 if (index >= args.Length - 1)
                                 {
                                     Debug.LogError(errorCode: 0x0D, $"Invalid format.");
-                                    break;
+                                    Application.AskForShutdown();
+                                    return;
                                 }
 
                                 string shellExtensionPath = args[index + 1];
@@ -339,6 +357,7 @@ namespace FileConverter
                             }
 
                         case "version":
+                            Application.IsHeadless = true;
                             Console.WriteLine(ApplicationVersion.ToString());
                             Application.AskForShutdown();
                             return;
@@ -398,6 +417,7 @@ namespace FileConverter
 
                         default:
                             Debug.LogError($"Unknown application argument: '--{parameterTitle}'.");
+                            Application.AskForShutdown();
                             return;
                     }
                 }

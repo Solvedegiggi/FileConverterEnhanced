@@ -18,12 +18,22 @@ namespace FileConverterExtension
             get
             {
                 string pathToFileConverterExecutable = PathHelpers.FileConverterPath;
-                if (string.IsNullOrEmpty(pathToFileConverterExecutable))
+                if (!string.IsNullOrEmpty(pathToFileConverterExecutable))
                 {
-                    return null;
+                    return Path.Combine(Path.GetDirectoryName(pathToFileConverterExecutable), "Settings.default.xml");
                 }
 
-                return Path.Combine(Path.GetDirectoryName(pathToFileConverterExecutable), "Settings.default.xml");
+                string assemblyDirectory = Path.GetDirectoryName(typeof(PathHelpers).Assembly.Location);
+                if (!string.IsNullOrEmpty(assemblyDirectory))
+                {
+                    string fallbackSettingsPath = Path.Combine(assemblyDirectory, "Settings.default.xml");
+                    if (File.Exists(fallbackSettingsPath))
+                    {
+                        return fallbackSettingsPath;
+                    }
+                }
+
+                return null;
             }
         }
 
@@ -33,11 +43,8 @@ namespace FileConverterExtension
             {
                 if (PathHelpers.fileConverterRegistryKey == null)
                 {
-                    PathHelpers.fileConverterRegistryKey = Registry.CurrentUser.OpenSubKey(@"Software\FileConverter");
-                    if (PathHelpers.fileConverterRegistryKey == null)
-                    {
-                        throw new Exception("Can't retrieve file converter registry entry.");
-                    }
+                    PathHelpers.fileConverterRegistryKey = Registry.CurrentUser.OpenSubKey(@"Software\FileConverter")
+                        ?? Registry.LocalMachine.OpenSubKey(@"Software\FileConverter");
                 }
 
                 return PathHelpers.fileConverterRegistryKey;
@@ -50,7 +57,20 @@ namespace FileConverterExtension
             {
                 if (string.IsNullOrEmpty(PathHelpers.fileConverterPath))
                 {
-                    PathHelpers.fileConverterPath = PathHelpers.FileConverterRegistryKey.GetValue("Path") as string;
+                    PathHelpers.fileConverterPath = PathHelpers.FileConverterRegistryKey?.GetValue("Path") as string;
+
+                    if (string.IsNullOrEmpty(PathHelpers.fileConverterPath))
+                    {
+                        string assemblyDirectory = Path.GetDirectoryName(typeof(PathHelpers).Assembly.Location);
+                        if (!string.IsNullOrEmpty(assemblyDirectory))
+                        {
+                            string fallbackExecutablePath = Path.Combine(assemblyDirectory, "FileConverter.exe");
+                            if (File.Exists(fallbackExecutablePath))
+                            {
+                                PathHelpers.fileConverterPath = fallbackExecutablePath;
+                            }
+                        }
+                    }
                 }
 
                 return PathHelpers.fileConverterPath;

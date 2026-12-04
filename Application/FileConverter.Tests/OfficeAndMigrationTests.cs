@@ -203,6 +203,22 @@ namespace FileConverter.Tests
             Assert.NotNull(defaults.GetPresetFromName("Compress PDF"));
             Assert.NotNull(defaults.GetPresetFromName("OCR PDF"));
             Assert.NotNull(defaults.GetPresetFromName("To Markdown"));
+
+            FileConverterExtension.XmlHelpers.LoadFromFile<Settings>("Settings", candidate, out Settings viaXmlHelpers);
+            Assert.NotNull(viaXmlHelpers);
+            Assert.Equal(5, viaXmlHelpers.SerializationVersion);
+        }
+
+        [Fact]
+        public void PathHelpers_ResolvesWithoutThrowingWhenRegistryEntryMissing()
+        {
+            var registryException = Record.Exception(() => _ = FileConverterExtension.PathHelpers.FileConverterRegistryKey);
+            var pathException = Record.Exception(() => _ = FileConverterExtension.PathHelpers.FileConverterPath);
+            var settingsException = Record.Exception(() => _ = FileConverterExtension.PathHelpers.DefaultSettingsFilePath);
+
+            Assert.Null(registryException);
+            Assert.Null(pathException);
+            Assert.Null(settingsException);
         }
     }
 }
