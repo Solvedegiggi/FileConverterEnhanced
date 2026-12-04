@@ -220,5 +220,72 @@ namespace FileConverter.Tests
             Assert.Null(pathException);
             Assert.Null(settingsException);
         }
+
+        [Theory]
+        [InlineData("photo.jpg", true)]
+        [InlineData("photo.heic", false)]
+        [InlineData("document.pdf", true)]
+        public void FileConverterExtension_CanShowAndCreateMenu_DoesNotThrow(string fileName, bool hasEnhancedTools)
+        {
+            string baseDir = System.AppDomain.CurrentDomain.BaseDirectory;
+            string settingsCandidate = Path.Combine(baseDir, "Settings.default.xml");
+            if (!File.Exists(settingsCandidate))
+            {
+                settingsCandidate = Path.GetFullPath(Path.Combine(baseDir, @"..\..\..\..\FileConverter\Settings.default.xml"));
+            }
+
+            Assert.True(File.Exists(settingsCandidate), $"Settings.default.xml not found at {settingsCandidate}");
+
+            FileConverterExtension.XmlHelpers.LoadFromFile<FileConverterExtension.PresetReference[]>("Settings", settingsCandidate, out var loadedPresets);
+            Assert.NotNull(loadedPresets);
+            Assert.NotEmpty(loadedPresets);
+
+            var extType = typeof(FileConverterExtension.FileConverterExtension);
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            System.Reflection.FieldInfo selectedField = null;
+            for (System.Type t = extType; t != null && selectedField == null; t = t.BaseType)
+            {
+                selectedField = t.GetField("selectedItemPaths", flags);
+            }
+            var presetsField = extType.GetField("presetReferences", flags);
+            var canShowMethod = extType.GetMethod("CanShowMenu", flags);
+            var createMenuMethod = extType.GetMethod("CreateMenu", flags);
+
+            Assert.NotNull(selectedField);
+            Assert.NotNull(presetsField);
+            Assert.NotNull(canShowMethod);
+            Assert.NotNull(createMenuMethod);
+
+            // 1. Simulate fresh COM instance (presetReferences == null) when CanShowMenu short-circuits on enhanced tools (e.g. .jpg/.pdf)
+            var ext = new FileConverterExtension.FileConverterExtension();
+            selectedField.SetValue(ext, new List<string> { Path.Combine(@"C:\test", fileName) });
+
+            if (!hasEnhancedTools)
+            {
+                presetsField.SetValue(ext, loadedPresets);
+            }
+
+            bool canShow = (bool)canShowMethod.Invoke(ext, null);
+            Assert.True(canShow);
+
+            if (hasEnhancedTools)
+            {
+                // Reproduces the bug condition: CanShowMenu returned early before loading presets
+                presetsField.SetValue(ext, null);
+            }
+
+            object menuObj = createMenuMethod.Invoke(ext, null);
+            try
+            {
+                Assert.NotNull(menuObj);
+                var items = menuObj.GetType().GetProperty("Items")?.GetValue(menuObj) as System.Collections.ICollection;
+                Assert.NotNull(items);
+                Assert.True(items.Count > 0);
+            }
+            finally
+            {
+                (menuObj as System.IDisposable)?.Dispose();
+            }
+        }
     }
 }

@@ -46,7 +46,7 @@ namespace FileConverterExtension
         {
             get
             {
-                string displayPresetIcons = PathHelpers.FileConverterRegistryKey?.GetValue("DisplayPresetIcons") as string;
+                string displayPresetIcons = PathHelpers.TryGetRegistryStringValue(PathHelpers.FileConverterRegistryKey, "DisplayPresetIcons");
                 if (displayPresetIcons == null)
                 {
                     return false;
@@ -81,11 +81,16 @@ namespace FileConverterExtension
             }
 
             PresetReference[] presets = this.PresetReferences;
+            if (presets == null)
+            {
+                return false;
+            }
+
             foreach (string extension in this.extensionCache)
             {
                 foreach (PresetReference presetReference in presets)
                 {
-                    if (presetReference.InputTypes.Contains(extension))
+                    if (presetReference?.InputTypes != null && presetReference.InputTypes.Contains(extension))
                     {
                         return true;
                     }
@@ -216,13 +221,18 @@ namespace FileConverterExtension
             this.RefreshExtensionCacheFromSelectedItems();
 
             // Activate compatible menu entries.
-            PresetReference[] presets = this.presetReferences;
+            PresetReference[] presets = this.PresetReferences;
             this.menuEntries.Clear();
+            if (presets == null)
+            {
+                return;
+            }
+
             foreach (string extension in this.extensionCache)
             {
                 foreach (PresetReference presetReference in presets)
                 {
-                    if (!presetReference.InputTypes.Contains(extension))
+                    if (presetReference?.InputTypes == null || !presetReference.InputTypes.Contains(extension))
                     {
                         continue;
                     }
@@ -257,7 +267,10 @@ namespace FileConverterExtension
                 try
                 {
                     XmlHelpers.LoadFromFile("Settings", PathHelpers.UserSettingsFilePath, out this.presetReferences);
-                    return;
+                    if (this.presetReferences != null)
+                    {
+                        return;
+                    }
                 }
                 catch
                 {
@@ -265,13 +278,17 @@ namespace FileConverterExtension
                 }
             }
 
-            try
+            string defaultSettingsFilePath = PathHelpers.DefaultSettingsFilePath;
+            if (!string.IsNullOrEmpty(defaultSettingsFilePath) && File.Exists(defaultSettingsFilePath))
             {
-                XmlHelpers.LoadFromFile("Settings", PathHelpers.DefaultSettingsFilePath, out this.presetReferences);
-            }
-            catch
-            {
-                // Can't handle this error in the explorer extension.
+                try
+                {
+                    XmlHelpers.LoadFromFile("Settings", defaultSettingsFilePath, out this.presetReferences);
+                }
+                catch
+                {
+                    // Can't handle this error in the explorer extension.
+                }
             }
         }
 

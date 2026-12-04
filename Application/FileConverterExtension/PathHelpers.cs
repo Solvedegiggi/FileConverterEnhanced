@@ -43,8 +43,8 @@ namespace FileConverterExtension
             {
                 if (PathHelpers.fileConverterRegistryKey == null)
                 {
-                    PathHelpers.fileConverterRegistryKey = Registry.CurrentUser.OpenSubKey(@"Software\FileConverter")
-                        ?? Registry.LocalMachine.OpenSubKey(@"Software\FileConverter");
+                    PathHelpers.fileConverterRegistryKey = TryOpenSubKey(Registry.CurrentUser, @"Software\FileConverter")
+                        ?? TryOpenSubKey(Registry.LocalMachine, @"Software\FileConverter");
                 }
 
                 return PathHelpers.fileConverterRegistryKey;
@@ -57,7 +57,7 @@ namespace FileConverterExtension
             {
                 if (string.IsNullOrEmpty(PathHelpers.fileConverterPath))
                 {
-                    PathHelpers.fileConverterPath = PathHelpers.FileConverterRegistryKey?.GetValue("Path") as string;
+                    PathHelpers.fileConverterPath = TryGetRegistryStringValue(PathHelpers.FileConverterRegistryKey, "Path");
 
                     if (string.IsNullOrEmpty(PathHelpers.fileConverterPath))
                     {
@@ -86,10 +86,49 @@ namespace FileConverterExtension
 
                 if (!Directory.Exists(path))
                 {
-                    Directory.CreateDirectory(path);
+                    try
+                    {
+                        Directory.CreateDirectory(path);
+                    }
+                    catch
+                    {
+                        // Ignore directory creation failures in restricted contexts.
+                    }
                 }
 
                 return path;
+            }
+        }
+
+        internal static RegistryKey TryOpenSubKey(RegistryKey root, string subKey)
+        {
+            try
+            {
+                return root?.OpenSubKey(subKey);
+            }
+            catch (System.Security.SecurityException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        internal static string TryGetRegistryStringValue(RegistryKey key, string valueName)
+        {
+            try
+            {
+                return key?.GetValue(valueName) as string;
+            }
+            catch (System.Security.SecurityException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
             }
         }
     }
